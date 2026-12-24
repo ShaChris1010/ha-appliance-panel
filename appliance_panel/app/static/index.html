@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-mood="sleep">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ATELIER HOME · 全屋建築級中控牆</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <!-- Live 60fps Architectural Ambient Light Field (Strict CSP Compliant Canvas) -->
+  <canvas id="ambient-canvas" class="ambient-canvas" aria-hidden="true"></canvas>
+
+  <!-- Subtle Travertine Plaster Micro-Grain Layer (Pure SVG Filter, Zero Inline Style) -->
+  <svg class="grain-layer" aria-hidden="true" focusable="false">
+    <filter id="travertine-grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <rect width="100%" height="100%" filter="url(#travertine-grain)"/>
+  </svg>
+
+  <!-- Shared Architectural SVG Icon Sprite -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M3 10.5L12 3l9 7.5"/>
+        <path d="M5.5 9.5V20h13V9.5"/>
+        <path d="M10 20v-5.5h4V20"/>
+      </symbol>
+      <symbol id="i-ac" viewBox="0 0 24 24">
+        <rect x="2.5" y="4.5" width="19" height="8.5" rx="2"/>
+        <path d="M6 10h12"/>
+        <path d="M7.5 16c0 1.8 1.2 2.4 0 4.5M12 16c0 1.8 1.2 2.4 0 4.5M16.5 16c0 1.8 1.2 2.4 0 4.5"/>
+      </symbol>
+      <symbol id="i-cur" viewBox="0 0 24 24">
+        <path d="M2.5 4h19"/>
+        <path d="M5 4c0 5.5 1 11 2.8 16M10.5 4c0 5.5-.8 11-2.5 16"/>
+        <path d="M19 4c0 5.5-1 11-2.8 16M13.5 4c0 5.5.8 11 2.5 16"/>
+      </symbol>
+      <symbol id="i-tv" viewBox="0 0 24 24">
+        <rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/>
+        <path d="M8.5 20.5h7M12 17v3.5"/>
+      </symbol>
+      <symbol id="i-vac" viewBox="0 0 24 24">
+        <circle cx="12" cy="13" r="8"/>
+        <circle cx="12" cy="13" r="2.2"/>
+        <path d="M8.5 4h7"/>
+      </symbol>
+      <symbol id="i-door" viewBox="0 0 24 24">
+        <path d="M3 20.5h18"/>
+        <path d="M5 20.5V5a1.5 1.5 0 0 1 1.5-1.5h11A1.5 1.5 0 0 1 19 5v15.5"/>
+        <path d="M8 8.5h8M8 12h8M8 15.5h8"/>
+      </symbol>
+      <symbol id="i-wash" viewBox="0 0 24 24">
+        <rect x="4" y="3" width="16" height="18" rx="2.2"/>
+        <circle cx="12" cy="13.5" r="4.5"/>
+        <path d="M7.5 6.5h2M15.5 6.5h1"/>
+      </symbol>
+      <symbol id="i-win" viewBox="0 0 24 24">
+        <rect x="4" y="3.5" width="16" height="17" rx="1.5"/>
+        <path d="M12 3.5v17M4 12h16"/>
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </symbol>
+      <symbol id="i-sofa" viewBox="0 0 24 24">
+        <path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/>
+        <path d="M3 13a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3z"/>
+        <path d="M6 18v2M18 18v2"/>
+      </symbol>
+      <symbol id="i-bed" viewBox="0 0 24 24">
+        <path d="M3 18.5V6M3 14.5h18v4M21 14.5v-2.2a2.8 2.8 0 0 0-2.8-2.8H11v5"/>
+        <circle cx="7" cy="11.2" r="1.6"/>
+      </symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24">
+        <path d="M2.5 12s3.8-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.8 6.5-9.5 6.5S2.5 12 2.5 12z"/>
+        <circle cx="12" cy="12" r="2.8"/>
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3l7 3v5.8c0 4.8-3.2 7.8-7 9.2-3.8-1.4-7-4.4-7-9.2V6l7-3z"/>
+        <path d="M9 12.2l2 2 4.2-4.2"/>
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M20 11.2A8 8 0 1 0 18.6 17"/>
+        <path d="M20 4.5v6.7h-6.7"/>
+      </symbol>
+      <symbol id="i-power" viewBox="0 0 24 24">
+        <path d="M12 3.5v8"/>
+        <path d="M7.2 6.8a7.5 7.5 0 1 0 9.6 0"/>
+      </symbol>
+      <symbol id="i-ir" viewBox="0 0 24 24">
+        <path d="M5 17a9.9 9.9 0 0 1 14 0"/>
+        <path d="M8.5 19.5a5 5 0 0 1 7 0"/>
+        <circle cx="12" cy="21" r="1"/>
+        <path d="M12 3v6M9.5 5.5L12 3l2.5 2.5"/>
+      </symbol>
+      <symbol id="i-vol-down" viewBox="0 0 24 24">
+        <path d="M11 6L6.5 9.5H3.5v5h3L11 18V6z"/>
+        <path d="M15.5 12h4.5"/>
+      </symbol>
+      <symbol id="i-vol-up" viewBox="0 0 24 24">
+        <path d="M11 6L6.5 9.5H3.5v5h3L11 18V6z"/>
+        <path d="M15.5 12h5M18 9.5v5"/>
+      </symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24">
+        <path d="M11 6L6.5 9.5H3.5v5h3L11 18V6z"/>
+        <path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/>
+      </symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24">
+        <path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10"/>
+        <path d="M15 8.5L19 12l-4 3.5M19 12H9.5"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- Floating Hardware Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span class="toast-led" aria-hidden="true"></span>
+    <span id="toast-text" class="toast-text"></span>
+  </div>
+
+  <!-- ======================================================================
+       LOGIN VIEW — Floating Architectural Monolith
+       ====================================================================== -->
+  <main id="login-view" class="login-shell hidden">
+    <section class="glass-panel login-card">
+      <div class="section-eyebrow">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        <span>ATELIER RESIDENCE · PRIVATE CONSOLE</span>
+      </div>
+
+      <div class="login-brand">
+        <div class="login-emblem" aria-hidden="true">
+          <svg><use href="#i-home"/></svg>
+        </div>
+        <div>
+          <h1>溫暖居家</h1>
+          <p>全屋家電安全中控牆</p>
+        </div>
+      </div>
+
+      <p class="login-lead">請使用您的個人帳號驗證身分。此主控入口僅透過 Tailscale 專屬加密網路提供服務，所有操作均即時留存審計日誌。</p>
+
+      <form id="login-form" class="login-form" autocomplete="on">
+        <label class="field">
+          <span class="field-label">帳號 <small>ACCOUNT</small></span>
+          <input id="login-username" name="username" type="text" required maxlength="32" autocomplete="username" placeholder="帳號">
+        </label>
+        <label class="field">
+          <span class="field-label">密碼 <small>PASSKEY</small></span>
+          <input id="login-password" name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="請輸入密碼">
+        </label>
+        <label class="field">
+          <span class="field-label">裝置識別名稱 <small>TERMINAL</small></span>
+          <input id="login-device" name="device_label" type="text" maxlength="32" value="我的手機" placeholder="例如：我的 iPhone">
+        </label>
+
+        <div id="login-error" class="form-error hidden" role="alert"></div>
+
+        <button id="login-submit" type="submit" class="btn-brass login-btn">
+          <span>進入全屋主控牆</span>
+          <span class="btn-arrow" aria-hidden="true">→</span>
+        </button>
+      </form>
+
+      <div id="demo-box" class="demo-box hidden">
+        <div class="demo-box-h">
+          <span class="led-dot led-amber" aria-hidden="true"></span>
+          <span>本機展示模式（DEMO_MODE）測試帳號</span>
+        </div>
+        <p class="demo-box-p">點擊帳號僅自動帶入欄位，登入仍完整經過真實密碼驗證、Session 簽發與角色權限控管。</p>
+        <div id="demo-accounts" class="demo-accounts"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================================================================
+       AUTHENTICATED ARCHITECTURAL WALL CONSOLE
+       ====================================================================== -->
+  <div id="app-view" class="app-shell hidden">
+    <!-- Top Architectural Telemetry Header -->
+    <header class="arch-header glass-panel">
+      <div class="header-clock-block">
+        <div class="clock-display" aria-label="目前時間">
+          <span id="clock-hours" class="clock-num">--</span>
+          <span class="clock-colon" aria-hidden="true">:</span>
+          <span id="clock-minutes" class="clock-num">--</span>
+        </div>
+        <div class="clock-meta">
+          <span id="clock-date" class="clock-date">載入日期中</span>
+          <span class="clock-sep" aria-hidden="true">·</span>
+          <span id="greeting-sub" class="greeting-sub">傍晚好，今天辛苦了</span>
+        </div>
+      </div>
+
+      <div class="header-center-greet">
+        <div class="section-eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>RESIDENCE WALL CONSOLE</span>
+        </div>
+        <h1 id="greeting-main" class="greeting-main">歡迎回家</h1>
+      </div>
+
+      <div class="header-controls">
+        <!-- Navigation Tabs (Admin tab strictly revealed only for owner) -->
+        <nav id="nav-tabs" class="seg-tabs" aria-label="主控導覽">
+          <button id="tab-btn-control" class="seg-tab active" type="button" data-tab="control">主控台</button>
+          <button id="tab-btn-admin" class="seg-tab hidden" type="button" data-tab="admin">管理與紀錄</button>
+        </nav>
+
+        <button id="btn-refresh" class="tactile-pill" type="button" title="同步最新家電狀態" aria-label="同步最新家電狀態">
+          <svg class="refresh-ico"><use href="#i-refresh"/></svg>
+          <span>同步</span>
+        </button>
+
+        <div id="top-avatar" class="avatar-medallion" aria-hidden="true">家</div>
+      </div>
+    </header>
+
+    <!-- Live House Telemetry Capsule Strip -->
+    <div id="notice-area" class="notice-area" role="alert"></div>
+
+    <section id="summary-strip" class="telemetry-strip" aria-label="全屋即時遙測狀態"></section>
+
+    <!-- ====================================================================
+         TAB 1: MAIN CONTROL WALL
+         ==================================================================== -->
+    <main id="panel-control" class="tab-panel">
+      <!-- Top Architectural Bento Row: Obsidian Gate + Sentinel Read-Only -->
+      <div class="wall-top">
+        <!-- 01 · GATE SECURE ACCESS：只送切換指令，不畫、不猜門的位置 -->
+        <section class="obsidian-panel gate-panel hidden" id="gate-card">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow eyebrow-brass">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>GATE · SECURE ACCESS</span>
+              </div>
+              <h2 class="panel-title" id="gate-title">鐵門</h2>
+            </div>
+            <div class="gate-live-pill">
+              <span class="led-dot" aria-hidden="true"></span>
+              <span id="gate-status-text">未知</span>
+            </div>
+          </div>
+
+          <p class="gate-safety-hint">先用攝影機看門與門下。按了沒動請等 3 分鐘</p>
+          <div id="gate-reason" class="gate-banner hidden" role="alert"></div>
+          <div id="gate-result" class="gate-result hidden" role="status" aria-live="polite"></div>
+          <p id="gate-evidence" class="gate-note hidden">目前讀不到鐵門動作紀錄，送出後無法確認有沒有觸發。</p>
+
+          <div class="gate-actuators">
+            <button id="btn-gate-hold" class="hold-btn hold-btn-brass" type="button" data-holding="false" disabled>
+              <svg class="hold-ring-svg" viewBox="0 0 42 42" aria-hidden="true">
+                <circle class="hold-ring-track" cx="21" cy="21" r="17"/>
+                <circle class="hold-ring-fill" cx="21" cy="21" r="17" stroke-dasharray="106.81" stroke-dashoffset="106.81"/>
+              </svg>
+              <span class="hold-copy">
+                <strong class="hold-label">鐵門切換</strong>
+                <small class="hold-sub">長按 0.8 秒</small>
+              </span>
+              <svg class="hold-bar-svg" viewBox="0 0 100 3" preserveAspectRatio="none" aria-hidden="true">
+                <line class="hold-bar-fill" x1="0" y1="1.5" x2="100" y2="1.5" stroke-dasharray="100" stroke-dashoffset="100"/>
+              </svg>
+            </button>
+            <div id="gate-confirm" class="gate-confirm hidden">
+              <button id="btn-gate-send" class="btn-brass" type="button">看過了，送出</button>
+              <button id="btn-gate-cancel" type="button">取消</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 02 · SENTINEL Read-Only Monitoring -->
+        <section class="glass-panel room-panel room-sentinel">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>SENTINEL · READ ONLY</span>
+              </div>
+              <h2 class="panel-title">家裡狀況</h2>
+            </div>
+            <div class="room-ico" aria-hidden="true"><svg><use href="#i-eye"/></svg></div>
+          </div>
+          <p class="panel-desc">只看狀態，不能控制 · 全系統不納入攝影機</p>
+          <div class="hairline" aria-hidden="true"></div>
+          <div id="room-status-list" class="sentinel-stack"></div>
+        </section>
+      </div>
+
+      <!-- Symmetric Two-Floor Architectural Bento Wall Grid -->
+      <div class="wall-grid">
+        <!-- 1F：標題登入後由 /api/state 提供，這裡不寫房間名稱 -->
+        <section class="glass-panel room-panel room-1f">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>FLOOR 1</span>
+              </div>
+              <h2 class="panel-title" id="room-1f-title"></h2>
+            </div>
+            <div class="room-ico" aria-hidden="true"><svg><use href="#i-sofa"/></svg></div>
+          </div>
+          <div class="hairline" aria-hidden="true"></div>
+          <div id="room-1f-tiles" class="modules-grid"></div>
+        </section>
+
+        <!-- 2F -->
+        <section class="glass-panel room-panel room-2f">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>FLOOR 2</span>
+              </div>
+              <h2 class="panel-title" id="room-2f-title"></h2>
+            </div>
+            <div class="room-ico" aria-hidden="true"><svg><use href="#i-bed"/></svg></div>
+          </div>
+          <div class="hairline" aria-hidden="true"></div>
+          <div id="room-2f-tiles" class="modules-grid"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ====================================================================
+         TAB 2: OWNER ADMIN & TELEMETRY CONSOLE
+         ==================================================================== -->
+    <main id="panel-admin" class="tab-panel hidden">
+      <div class="admin-grid">
+        <!-- Gate Remote Master Switch -->
+        <section class="glass-panel admin-master-card" id="admin-master-card" data-enabled="false">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>MASTER INTERLOCK · SECURITY</span>
+              </div>
+              <h2 class="panel-title">鐵門遠端總開關</h2>
+            </div>
+            <div class="room-ico" aria-hidden="true"><svg><use href="#i-shield"/></svg></div>
+          </div>
+          <p class="panel-desc">預設停用。停用時任何裝置都不能從遠端送出鐵門指令</p>
+          <div class="hairline" aria-hidden="true"></div>
+
+          <div class="master-console">
+            <div class="master-info">
+              <div class="master-status-line">
+                <span class="led-dot" id="admin-gate-led" aria-hidden="true"></span>
+                <b id="admin-gate-label">讀取中</b>
+              </div>
+              <span id="admin-gate-sub">讀取中</span>
+            </div>
+
+            <button id="btn-toggle-gate-master" class="master-switch-btn" type="button" data-next-enabled="0">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span id="btn-toggle-gate-master-text">讀取中</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Gateway & System Spec Plate -->
+        <section class="glass-panel">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>HOME · SYSTEM STATUS</span>
+              </div>
+              <h2 class="panel-title">系統狀態與保護</h2>
+            </div>
+            <div class="room-ico" aria-hidden="true"><svg><use href="#i-home"/></svg></div>
+          </div>
+          <div class="hairline" aria-hidden="true"></div>
+          <div id="admin-system-list" class="spec-plate"></div>
+        </section>
+      </div>
+
+      <div class="admin-grid">
+        <!-- Active Device Sessions -->
+        <section class="glass-panel">
+          <div class="panel-head">
+            <div>
+              <div class="section-eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>DEVICES · SIGNED IN</span>
+              </div>
+              <h2 class="panel-title">已登入裝置管理</h2>
+            </div>
+            <div class="room-ico" aria-hidden="true"><svg><use href="#i-lock"/></svg></div>
+          </div>
+          <p class="panel-desc">撤銷某支手機或平板後，它馬上就不能再控制家裡</p>
+          <div class="hairline" aria-hidden="true"></div>
+          <div id="admin-sessions-list" class="admin-list"></div>
+        </section>
+
+      </div>
+
+      <!-- Recent Telegram Notifications -->
+      <section class="glass-panel admin-full-card">
+        <div class="panel-head">
+          <div>
+            <div class="section-eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span>DISPATCH · TELEGRAM ALERTS</span>
+            </div>
+            <h2 class="panel-title">Telegram 安全通知紀錄</h2>
+          </div>
+          <div class="room-ico" aria-hidden="true"><svg><use href="#i-door"/></svg></div>
+        </div>
+        <p class="panel-desc">傳到手機的提醒，以及有沒有送到</p>
+        <div class="hairline" aria-hidden="true"></div>
+        <div id="admin-notifications-list" class="admin-list"></div>
+      </section>
+
+      <!-- Real-time Audit Log Table -->
+      <section class="glass-panel admin-full-card">
+        <div class="panel-head">
+          <div>
+            <div class="section-eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span>HISTORY · ACTIVITY</span>
+            </div>
+            <h2 class="panel-title">操作紀錄</h2>
+          </div>
+          <div class="room-ico" aria-hidden="true"><svg><use href="#i-eye"/></svg></div>
+        </div>
+        <p class="panel-desc">誰在什麼時候做了什麼、結果如何，最新的在最上面</p>
+        <div class="hairline" aria-hidden="true"></div>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th>時間</th>
+                <th>操作者</th>
+                <th>身分</th>
+                <th>從哪裡</th>
+                <th>設備</th>
+                <th>動作</th>
+                <th>結果</th>
+                <th>說明</th>
+              </tr>
+            </thead>
+            <tbody id="admin-audit-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Architectural Profile & Logout Bar -->
+    <footer class="console-footer glass-panel">
+      <div class="footer-identity">
+        <div id="me-avatar" class="avatar-medallion avatar-sm" aria-hidden="true">家</div>
+        <div class="footer-copy">
+          <b id="me-name">使用者</b>
+          <span id="me-meta">目前登入</span>
+        </div>
+      </div>
+      <button id="btn-logout" class="tactile-pill logout-pill" type="button">
+        <svg><use href="#i-logout"/></svg>
+        <span>安全登出</span>
+      </button>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

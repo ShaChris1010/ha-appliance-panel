@@ -1,0 +1,82 @@
+{
+  "_說明": "通用範例，全部是假值。底線開頭的鍵是說明，程式不讀。填好後先跑 python -m app.check_site_config <檔案>，再整段貼進 App 選項的 site_config（可以壓成一行）。",
+  "_必填": ["owner_username", "owner_display_name", "telegram_chat_id", "room_titles", "devices"],
+  "_開啟_tailscale_enabled_才必填": ["node_name", "owner_tailscale_login", "owner_devices", "mac_ipv4", "mac_ipv6"],
+  "_選填": ["scenes"],
+  "_每台設備必填": ["name", "room", "room_label", "kind", "ha_entity_id"],
+  "_房間代號只能是": ["1f", "2f", "status", "gate"],
+
+  "owner_username": "owner",
+  "owner_display_name": "屋主",
+  "telegram_chat_id": "123456789",
+
+  "node_name": "hub.example.ts.net",
+  "owner_tailscale_login": "owner@example.com",
+  "owner_devices": {
+    "phone": {"ipv4": "100.64.0.21", "ipv6": "fd7a:115c:a1e0::21"},
+    "tablet": {"ipv4": "100.64.0.22", "ipv6": "fd7a:115c:a1e0::22"}
+  },
+  "mac_ipv4": "100.64.0.10",
+  "mac_ipv6": "fd7a:115c:a1e0::10",
+
+  "room_titles": {"1f": "一樓", "2f": "二樓"},
+  "devices": {
+    "ac_1": {
+      "name": "冷氣一",
+      "room": "1f",
+      "room_label": "一樓",
+      "kind": "climate",
+      "ha_entity_id": "climate.example_ac_1",
+      "one_way_ir": true,
+      "hint": "單向紅外線，顯示上次送出的指令",
+      "allowed_actions": ["power", "set_temperature", "set_mode"],
+      "allowed_modes": ["cool", "dry", "fan_only", "auto"],
+      "min_temp": 18,
+      "max_temp": 30
+    },
+    "curtain_1": {
+      "name": "窗簾一",
+      "room": "2f",
+      "room_label": "二樓",
+      "kind": "cover",
+      "ha_entity_id": "cover.example_curtain_1",
+      "allowed_actions": ["open", "stop", "close"]
+    },
+    "tv_1": {
+      "name": "電視",
+      "room": "1f",
+      "room_label": "一樓",
+      "kind": "media_player",
+      "ha_entity_id": "media_player.example_tv",
+      "allowed_actions": ["power", "vol_up", "vol_down", "mute"]
+    },
+    "washer": {
+      "name": "洗衣機",
+      "room": "status",
+      "room_label": "家裡狀況",
+      "kind": "sensor_washer",
+      "read_only": true,
+      "ha_entity_id": "sensor.example_washer",
+      "extra_entities": {"remaining": "sensor.example_washer_remaining"}
+    },
+    "window_1": {
+      "name": "門窗感應器",
+      "room": "status",
+      "room_label": "家裡狀況",
+      "kind": "binary_sensor",
+      "read_only": true,
+      "ha_entity_id": "binary_sensor.example_window"
+    },
+    "gate_garage": {
+      "_說明": "鐵門可以整段拿掉。evidence_entity_id 是「鐵門繼電器已動作」那支自動化",
+      "name": "鐵門",
+      "room": "gate",
+      "room_label": "入口",
+      "kind": "gate",
+      "ha_entity_id": "script.example_gate_toggle",
+      "evidence_entity_id": "automation.example_gate_moved",
+      "allowed_actions": ["toggle"]
+    }
+  },
+  "scenes": {}
+}

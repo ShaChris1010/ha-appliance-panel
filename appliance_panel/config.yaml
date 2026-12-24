@@ -1,0 +1,30 @@
+name: "家電主控板"
+version: "1.0.0"
+slug: "appliance_panel"
+description: "自己家裡用的家電控制網頁"
+arch:
+  - aarch64
+startup: application
+boot: auto
+init: true
+
+# 用內建權杖走 http://supervisor/core；後兩項明寫舊連法，免得官方改預設值時突然連不到 HA
+homeassistant_api: true
+supervisor_api_tcp: true
+homeassistant_api_proxy: true
+
+# 資料庫與 Tailscale 節點金鑰不進備份：還原舊備份不會把已撤銷的登入帶回來
+backup: hot
+backup_exclude:
+  - "hub"
+  - "tailscale"
+
+options:
+  register_mode: false
+  tailscale_enabled: false
+schema:
+  register_mode: bool
+  tailscale_enabled: bool
+  site_config: "str?"
+  owner_password: "password?"
+  telegram_token: "password?"

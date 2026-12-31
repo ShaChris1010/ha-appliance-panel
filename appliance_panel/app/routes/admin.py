@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Any
 
 from fastapi import APIRouter, Request
 
-from app.deps import get_ctx, raise_api_error, require_owner
+from app.deps import AppContext, get_ctx, raise_api_error, require_owner
 from app.models import (
     CreateFamilyUserRequest,
     GateRemoteToggleRequest,
@@ -12,6 +13,17 @@ from app.models import (
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+# 打開鐵門總開關前，最多等通知送達幾秒。前端等這個請求 30 秒（app.js 的 GATE_MASTER_TIMEOUT_MS），一定要比這裡長
+GATE_NOTICE_LIMIT_SECONDS = 10.0
+
+GATE_OPEN_REFUSALS = {
+    "GATE_NOT_CONFIGURED": (409, "設備表沒有鐵門，不能打開鐵門遠端總開關"),
+    "GATE_REMOTE_RATE_LIMITED": (429, "打開總開關太頻繁，請過一分鐘再試"),
+    "GATE_NOTICE_NOT_DELIVERED": (502, "Telegram 通知沒有確認送達，所以總開關沒有打開。請確認通知正常後再試"),
+    "GATE_REMOTE_CANCELLED": (409, "等待通知送達時有人按了關閉，所以總開關沒有打開"),
+    "UNAUTHORIZED": (401, "請先登入，或此裝置已被撤銷"),
+}
 
 
 @router.get("/audit")
@@ -132,11 +144,53 @@ def get_gate_remote(request: Request) -> dict:
     }
 
 
+def _open_gate_remote(ctx: AppContext, owner: dict[str, Any]) -> None:
+    """先確認通知送達才打開；任何一關沒過就維持「關」，並回專屬代碼。"""
+
+    def refuse(code: str, headers: dict[str, str] | None = None) -> None:
+        ctx.db.write_audit(
+            actor=owner["username"],
+            role=owner["role"],
+            channel="web",
+            device_id="gate_garage",
+            action="set_gate_remote",
+            params={"enabled": True},
+            ok=False,
+            code=code,
+        )
+        status, message = GATE_OPEN_REFUSALS[code]
+        raise_api_error(status, code, message, headers=headers)
+
+    close_count = ctx.db.gate_remote_close_count()  # 要在送通知之前記下
+    if ctx.registry.gate is None:
+        refuse("GATE_NOT_CONFIGURED")
+    limited = ctx.gate_open_limiter.check_and_record("gate_remote")
+    if not limited.allowed:
+        refuse("GATE_REMOTE_RATE_LIMITED", {"Retry-After": str(limited.retry_after)})
+    notice = ctx.notifier.confirm_gate_remote_opening(
+        actor=owner["username"],
+        role=owner["role"],
+        device_label=owner["device_label"],
+        limit_seconds=GATE_NOTICE_LIMIT_SECONDS,
+    )
+    if not notice.delivered:
+        refuse("GATE_NOTICE_NOT_DELIVERED")
+    code = ctx.db.open_gate_remote(session_id=owner["id"], close_count=close_count)
+    if code != "OK":
+        refuse(code)
+
+
 @router.post("/gate-remote")
 def set_gate_remote(payload: GateRemoteToggleRequest, request: Request) -> dict:
     ctx = get_ctx(request)
     owner = require_owner(request)
-    enabled = ctx.db.set_gate_remote_enabled(payload.enabled)
+    enabled = payload.enabled
+    if not enabled:
+        ctx.db.set_gate_remote_enabled(False)
+    elif ctx.db.is_gate_remote_enabled():
+        return {"ok": True, "code": "OK", "enabled": True}
+    else:
+        _open_gate_remote(ctx, owner)
     ctx.db.write_audit(
         actor=owner["username"],
         role=owner["role"],

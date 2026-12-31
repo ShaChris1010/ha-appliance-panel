@@ -1740,6 +1740,17 @@ html[data-mood="sleep"] .window-sunbeam {
   font-size: 15px;
 }
 
+.master-switch-btn:disabled {
+  opacity: 0.6;
+}
+
+.master-note {
+  margin-top: 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--danger);
+}
+
 .switch-track {
   width: 44px;
   height: 24px;

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import socket
 import sqlite3
@@ -22,6 +23,9 @@ from app.deps import AppContext
 
 # 每幾次輪詢讀一次全部狀態（輪詢間隔 5 秒）；HA 讀不讀得到一有變化就立刻讀
 FULL_READ_EVERY = 6
+# 通知檢查：失敗後與成功後各隔多久重查
+NOTIFY_RETRY_SECONDS = 5 * 60
+NOTIFY_RECHECK_SECONDS = 24 * 60 * 60
 
 log = logging.getLogger("home_hub")
 
@@ -93,16 +97,23 @@ class HomeSnapshot:
 
 
 class SelfCheck:
-    """啟動後印一次摘要；之後只有「HA 讀不讀得到」或「找到哪幾台」變了才再印。
+    """啟動後印一次摘要；之後只有「HA 讀不讀得到」「找到哪幾台」或「通知 bot 有沒有效」變了才再印。
 
     tick 由鐵門輪詢呼叫，只決定要不要讀；讀 HA、查 Telegram、印出都在自己的執行緒，不拖慢輪詢。
     """
 
-    def __init__(self, ctx: AppContext, out: Callable[[str], None] = say) -> None:
+    def __init__(
+        self,
+        ctx: AppContext,
+        out: Callable[[str], None] = say,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._ctx = ctx
         self._out = out
+        self._clock = clock
         self._last: HomeSnapshot | None = None
         self._notify_code = ""
+        self._notify_due = -math.inf
         self._ticks = 0
         self._due = threading.Event()
         self._stopping = False
@@ -123,7 +134,8 @@ class SelfCheck:
     def tick(self) -> None:
         self._ticks += 1
         readable = self._last is not None and self._last.ha_code == "OK"
-        if self._ctx.adapter.ha_ok != readable or self._ticks % FULL_READ_EVERY == 0:
+        changed = self._ctx.adapter.ha_ok != readable
+        if changed or self._ticks % FULL_READ_EVERY == 0 or self._clock() >= self._notify_due:
             self._due.set()
 
     def _run(self) -> None:
@@ -140,8 +152,18 @@ class SelfCheck:
     def observe(self) -> None:
         now = self._read()
         before, self._last = self._last, now
-        if now != before and not self._stopping:
+        notify_changed = self._check_notify()
+        if (now != before or notify_changed) and not self._stopping:
             self._print(before, now)
+
+    def _check_notify(self) -> bool:
+        """時間到了才查；回傳結果有沒有變。"""
+        if self._clock() < self._notify_due:
+            return False
+        before, self._notify_code = self._notify_code, self._ctx.notifier.check_setup()
+        wait = NOTIFY_RECHECK_SECONDS if self._notify_code == "OK" else NOTIFY_RETRY_SECONDS
+        self._notify_due = self._clock() + wait
+        return self._notify_code != before
 
     def _read(self) -> HomeSnapshot:
         try:
@@ -158,8 +180,6 @@ class SelfCheck:
             return False
 
     def _print(self, before: HomeSnapshot | None, now: HomeSnapshot) -> None:
-        if self._notify_code != "OK":
-            self._notify_code = self._ctx.notifier.check_setup()
         settings = self._ctx.settings
         total = len(self._ctx.registry.devices)
         if now.ha_code == "OK":
@@ -192,7 +212,7 @@ class SelfCheck:
             f"主控板程式不是 root：{yes_no(not_root())}",
             f"tailscaled 不是 root：{ts_root}",
             f"tailscaled 環境沒有權杖：{ts_env}",
-            f"通知設定有效：{yes_no(self._notify_code == 'OK', self._notify_code)}",
+            f"通知 bot 有效（未試送）：{yes_no(self._notify_code == 'OK', self._notify_code)}",
             "摘要結束",
         ):
             self._out(f"[自檢] {line}")

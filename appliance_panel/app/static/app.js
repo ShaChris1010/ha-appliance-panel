@@ -18,6 +18,7 @@ const GATE_ARM_MS = 10000;           // 長按後沒確認就取消
 const GATE_FALLBACK_COOLDOWN_SEC = 65; // 須與 app/gate.py 的 GATE_COOLDOWN_SECONDS 相同
 const GATE_RESULT_KEEP_MS = 180000;
 const GATE_NOT_SENT_KEEP_MS = 15000;
+const GATE_MASTER_TIMEOUT_MS = 30000; // 打開總開關要先等通知送達；須大於 routes/admin.py 的 GATE_NOTICE_LIMIT_SECONDS
 
 const MODE_LABELS = {
   cool: "冷氣",
@@ -70,6 +71,8 @@ const state = {
   clockTimer: null,
   toastTimer: null,
   gate: { armed: false, armTimer: null, sending: false, result: null, serverLockUntil: 0, localLockUntil: 0 },
+  gateMaster: { enabled: false, sending: false, note: "" },
+  adminSeq: 0,
 };
 
 const tileRegistry = new Map();
@@ -500,6 +503,7 @@ function handleLoggedOut(reason) {
   state.user = null;
   state.home = null;
   state.stale = false;
+  state.gateMaster.note = "";
   disarmGate();
   setWallMood("home");
   showLoginView(reason || "");
@@ -1420,6 +1424,10 @@ const CODE_ZH = {
   GATE_TRIGGERED: "已觸發",
   GATE_EXTERNAL_TRIGGER: "不是主控板送出的鐵門動作",
   GATE_REMOTE_DISABLED: "鐵門遠端是關的",
+  GATE_NOT_CONFIGURED: "設備表沒有鐵門",
+  GATE_NOTICE_NOT_DELIVERED: "通知沒有送達，總開關沒有打開",
+  GATE_REMOTE_CANCELLED: "等待通知時被關閉，總開關沒有打開",
+  GATE_REMOTE_RATE_LIMITED: "打開總開關太頻繁",
   GATE_COOLDOWN: "鐵門冷卻中",
   GATE_SCRIPT_UNAVAILABLE: "鐵門腳本無法使用",
   HA_AUTH_INVALID: "Home Assistant 憑證失效",
@@ -1435,6 +1443,7 @@ const CODE_ZH = {
 const EVENT_ZH = {
   gate_action: "鐵門指令",
   gate_external: "鐵門非預期動作",
+  gate_remote_opening: "鐵門遠端總開關即將開啟",
   new_device_login: "新裝置登入",
   notify_test: "通知設定測試",
 };
@@ -1444,6 +1453,7 @@ const NOTIFY_CODE_ZH = {
   MOCK_NOT_SENT: "模擬模式，沒有送出",
   TELEGRAM_NOT_CONFIGURED: "尚未設定 Telegram",
   TELEGRAM_NETWORK_ERROR: "網路連不上",
+  TELEGRAM_TIMEOUT: "期限內沒有確認送達",
   TELEGRAM_INTERRUPTED: "送出途中被中斷",
   TELEGRAM_SEND_FAILED: "送出失敗",
 };
@@ -1489,6 +1499,7 @@ function auditDeviceText(id) {
 
 async function refreshAdminData() {
   if (!state.user || state.user.role !== "owner") return;
+  const seq = ++state.adminSeq;
   const [sysRes, sessRes, notifRes, auditRes] = await Promise.all([
     apiFetch("/api/admin/system"),
     apiFetch("/api/admin/sessions"),
@@ -1496,27 +1507,65 @@ async function refreshAdminData() {
     apiFetch("/api/admin/audit?limit=80"),
   ]);
 
+  if (seq !== state.adminSeq) return; // 已經有更新的一次，舊回應不可蓋掉它
   if (sysRes.ok) renderAdminSystem(sysRes.data.system);
   if (sessRes.ok) renderAdminSessions(sessRes.data.sessions);
   if (notifRes.ok) renderAdminNotifications(notifRes.data.notifications);
   if (auditRes.ok) renderAdminAudit(auditRes.data.logs);
 }
 
-function renderAdminSystem(sys) {
+function renderGateMaster() {
+  const { enabled, sending, note } = state.gateMaster;
   const card = document.getElementById("admin-master-card");
-  // 設備表沒有鐵門時，總開關也不出現
-  card.classList.toggle("hidden", Boolean(state.home) && !gateDevice());
-  const enabled = Boolean(sys.gate_remote_enabled);
   card.dataset.enabled = enabled ? "true" : "false";
   document.getElementById("admin-gate-led").className = "led-dot " + (enabled ? "led-amber" : "");
   document.getElementById("admin-gate-label").textContent = enabled ? "遠端控制：啟用中" : "遠端控制：停用（預設）";
   document.getElementById("admin-gate-sub").textContent = enabled
     ? "主控板可以送出鐵門指令，每次都會發 Telegram 通知"
     : "停用時主控板上的鐵門按鈕不能按";
-  document.getElementById("btn-toggle-gate-master-text").textContent = enabled ? "停用鐵門遠端" : "啟用鐵門遠端";
+  document.getElementById("btn-toggle-gate-master-text").textContent = sending
+    ? "送出中"
+    : enabled ? "停用鐵門遠端" : "啟用鐵門遠端";
   const btn = document.getElementById("btn-toggle-gate-master");
   btn.className = "master-switch-btn " + (enabled ? "btn-danger" : "btn-brass");
   btn.dataset.nextEnabled = enabled ? "0" : "1";
+  btn.disabled = sending;
+  const noteEl = document.getElementById("admin-gate-note");
+  noteEl.textContent = note;
+  noteEl.classList.toggle("hidden", !note);
+}
+
+async function toggleGateMaster(ev) {
+  const master = state.gateMaster;
+  if (master.sending) return;
+  const nextEnabled = ev.currentTarget.dataset.nextEnabled === "1";
+  master.sending = true;
+  master.note = "";
+  renderGateMaster();
+  const res = await apiFetch("/api/admin/gate-remote", {
+    method: "POST",
+    body: { enabled: nextEnabled },
+    timeoutMs: GATE_MASTER_TIMEOUT_MS,
+  });
+  master.sending = false;
+  if (!state.user) return; // 等待期間登入失效，已回到登入頁
+  if (!res.ok) {
+    master.note = res.status ? (res.data && res.data.message) || "切換失敗" : "連不上主控板，切換結果不明";
+    showToast(master.note, true);
+  } else {
+    master.enabled = nextEnabled;
+    showToast(nextEnabled ? "已啟用鐵門遠端控制" : "已停用鐵門遠端控制");
+  }
+  await refreshHomeState();
+  await refreshAdminData();
+  renderGateMaster();
+}
+
+function renderAdminSystem(sys) {
+  // 設備表沒有鐵門時，總開關也不出現
+  document.getElementById("admin-master-card").classList.toggle("hidden", Boolean(state.home) && !gateDevice());
+  state.gateMaster.enabled = Boolean(sys.gate_remote_enabled);
+  renderGateMaster();
 
   const list = document.getElementById("admin-system-list");
   clearNode(list);
@@ -1693,20 +1742,7 @@ function wireEvents() {
     renderHome();
   });
 
-  document.getElementById("btn-toggle-gate-master").addEventListener("click", async (ev) => {
-    const nextEnabled = ev.currentTarget.dataset.nextEnabled === "1";
-    const res = await apiFetch("/api/admin/gate-remote", {
-      method: "POST",
-      body: { enabled: nextEnabled },
-    });
-    if (!res.ok) {
-      showToast(res.status ? (res.data && res.data.message) || "切換失敗" : "連不上主控板，切換結果不明", true);
-    } else {
-      showToast(nextEnabled ? "已啟用鐵門遠端控制" : "已停用鐵門遠端控制");
-    }
-    await refreshHomeState();
-    await refreshAdminData();
-  });
+  document.getElementById("btn-toggle-gate-master").addEventListener("click", toggleGateMaster);
 
   // iPhone 從背景回來：舊資料先當作不可信，再抓新的
   document.addEventListener("visibilitychange", () => {

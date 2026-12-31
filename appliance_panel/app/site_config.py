@@ -237,7 +237,7 @@ def parse_site_config(raw: str) -> SiteConfig:
     owner_devices = _check_owner_devices(data.get("owner_devices", {}), bad)
     device_ips = {parse_ip(ip) for d in owner_devices for ip in (d.ipv4, d.ipv6) if ip}
     if device_ips & {parse_ip(ip) for ip in macs.values() if ip}:
-        bad.append("owner_devices：不可包含 Mac 的位址")
+        bad.append("owner_devices：不可包含這台主機（跑虛擬機的那台電腦）的位址")
 
     if "devices" in data:
         _check_devices(data["devices"], bad)

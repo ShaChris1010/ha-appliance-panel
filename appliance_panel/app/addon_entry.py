@@ -3,7 +3,8 @@
 以 root 做完交接才啟動兩個降權的程式，任一個結束就整個結束，不在裡面重開：
 - tailscaled（只有 tailscale_enabled 開著、而且不是登記模式才啟動）：清空的環境，不含任何權杖。
 - 主控板（app.serve）：設定從 /run 下只有它讀得到的檔案拿。
-Serve 指向 Unix socket 的設定由 root 下，tailscale 只准 root 設這種目標。
+登入 Tailscale 與設定 Serve 在 app.tailnode，由 root 下指令（tailscale 只准 root 把 Serve 指向 Unix socket）；
+這部分失敗只延後重試，不會結束 App。
 
 改擁有者、切換使用者、啟動程序都經過 System，測試可以換掉它。
 """
@@ -16,13 +17,15 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import IO, Protocol
 
 from app.config import BASE_DIR, OPTIONS_ENV, StartupRefused
-from app.options import DB_ENV, SOCKET_ENV, TAILSCALED_REPORT_ENV, TOKEN_ENV, load_options
+from app.options import DB_ENV, SOCKET_ENV, TAILSCALED_REPORT_ENV, TOKEN_ENV, HubOptions, load_options
+from app.site_config import SiteConfigError, parse_site_config
+from app.tailnode import TailscaleNode
 
 HUB_USER = "hub"
 TAILSCALE_USER = "tailscale"
@@ -31,7 +34,6 @@ SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 CHECK_ENV_FLAG = "--check-env"
 
 STOP_GRACE_SECONDS = 8  # Supervisor 預設等 10 秒就強制結束
-TAILSCALED_READY_SECONDS = 30
 
 
 class EntryRefused(Exception):
@@ -68,6 +70,7 @@ class Account:
 
 class Process(Protocol):
     pid: int
+    stdout: IO[bytes] | None
 
     def poll(self) -> int | None: ...
     def wait(self, timeout: float | None = None) -> int: ...
@@ -88,12 +91,23 @@ class System:
         os.chown(path, uid, gid, follow_symlinks=False)
 
     def spawn(
-        self, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, account: Account | None
+        self,
+        argv: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        cwd: Path,
+        account: Account | None,
+        stdout: int | None = None,
+        stderr: int | None = None,
     ) -> Process:
-        """account 是 None 就維持 root；env 就是程序拿到的全部環境變數，不會繼承。"""
+        """account 是 None 就維持 root；env 就是程序拿到的全部環境變數，不會繼承。
+
+        stdout、stderr 是 None 就直接進 App 日誌：只有自己寫的程式可以這樣。
+        """
         drop = {"user": account.uid, "group": account.gid, "extra_groups": []} if account else {}
         return subprocess.Popen(
-            list(argv), env=dict(env), cwd=cwd, stdin=subprocess.DEVNULL, umask=0o077, **drop
+            list(argv), env=dict(env), cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+            umask=0o077, **drop
         )
 
 
@@ -128,16 +142,16 @@ def tailscaled_argv(layout: Layout) -> list[str]:
         "--tun=userspace-networking",
         f"--statedir={layout.tailscale_state}",
         f"--socket={layout.tailscaled_socket}",
+        "--no-logs-no-support",
     ]
 
 
-def serve_steps(layout: Layout) -> list[list[str]]:
-    """由 root 下的兩個指令。up 第一次會在日誌印登入網址並等人登入；已登入就立刻結束。"""
-    cli = [str(layout.tailscale_bin), f"--socket={layout.tailscaled_socket}"]
-    return [
-        [*cli, "up"],
-        [*cli, "serve", "--bg", "--yes", "--https=443", f"unix:{layout.hub_socket}"],
-    ]
+def node_name(options: HubOptions) -> str:
+    """設定有錯或沒填就回空字串：主控板會自己列出原因並拒絕啟動，這裡不重複說。"""
+    try:
+        return parse_site_config(options.site_config).node_name
+    except SiteConfigError:
+        return ""
 
 
 def has_token(environ: bytes) -> bool:
@@ -171,7 +185,13 @@ def runs_as_root(pid: int, proc: Path) -> bool | None:
 
 class Entry:
     def __init__(
-        self, layout: Layout, system: System, environ: Mapping[str, str], *, tick: float = 0.2
+        self,
+        layout: Layout,
+        system: System,
+        environ: Mapping[str, str],
+        *,
+        tick: float = 0.2,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._layout = layout
         self._system = system
@@ -179,9 +199,8 @@ class Entry:
         self._tick = tick
         self._stop = False
         self._running: dict[str, Process] = {}
-        self._steps: list[list[str]] = []
-        self._step: Process | None = None
-        self._ready_deadline = 0.0
+        self._clock = clock  # 只給 Tailscale 的重試與逾時用
+        self._node: TailscaleNode | None = None
 
     def request_stop(self, *_: object) -> None:
         self._stop = True
@@ -232,11 +251,22 @@ class Entry:
                 env=clean_env(layout.tailscale_state),
                 cwd=layout.tailscale_state,
                 account=ts,
+                # 內容有帳號與位址，不進日誌；不接管線，免得沒人讀而卡住
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
             self._running["tailscaled"] = proc
             self._hand_over("tailscaled.json", self._measure(proc.pid, ts), hub)
-            self._steps = serve_steps(layout)
-            self._ready_deadline = time.monotonic() + TAILSCALED_READY_SECONDS
+            if name := node_name(options):
+                self._node = TailscaleNode(
+                    cli=[str(layout.tailscale_bin), f"--socket={layout.tailscaled_socket}"],
+                    node_name=name,
+                    serve_target=f"unix:{layout.hub_socket}",
+                    ready=layout.tailscaled_socket.exists,
+                    spawn=self._spawn_cli,
+                    say=say,
+                    clock=self._clock,
+                )
 
         # 主控板不等 Serve 設好：還沒登入 Tailscale 時，鐵門通知照樣要運作
         self._running["主控板"] = self._system.spawn(
@@ -244,6 +274,11 @@ class Entry:
             env=hub_env(layout, self._environ, tailscale=tailscale),
             cwd=layout.code_dir,
             account=hub,
+        )
+
+    def _spawn_cli(self, argv: Sequence[str], stderr: int) -> Process:
+        return self._system.spawn(
+            argv, env=clean_env(Path("/root")), cwd=Path("/"), account=None, stdout=subprocess.PIPE, stderr=stderr
         )
 
     def _measure(self, pid: int, ts: Account) -> dict[str, bool]:
@@ -277,36 +312,14 @@ class Entry:
                 if code is not None:
                     say(f"{name}結束了（代碼 {code}），整個 App 跟著結束")
                     return exit_code(code)
-            if not self._advance_serve():
-                return 1
+            if self._node is not None:
+                self._node.tick()
             time.sleep(self._tick)
         return 0
 
-    def _advance_serve(self) -> bool:
-        """依序跑 Serve 的設定指令，不擋住監看；回 False 表示失敗，要整個結束。"""
-        if self._step is not None:
-            code = self._step.poll()
-            if code is None:
-                return True
-            self._step = None
-            if code != 0:
-                say(f"Serve 設定失敗（代碼 {code}），整個 App 結束")
-                return False
-            if not self._steps:
-                say("Serve 設定完成")
-        elif self._steps:
-            if self._layout.tailscaled_socket.exists():
-                self._step = self._system.spawn(
-                    self._steps.pop(0), env=clean_env(Path("/root")), cwd=Path("/"), account=None
-                )
-            elif time.monotonic() > self._ready_deadline:
-                say("tailscaled 一直沒有準備好，整個 App 結束")
-                return False
-        return True
-
     def _stop_all(self) -> None:
-        procs = [*self._running.values(), *([self._step] if self._step else [])]
-        procs = [p for p in procs if p.poll() is None]
+        cli = self._node.close() if self._node is not None else []  # 已強制結束，不佔用下面的等待時間
+        procs = [p for p in self._running.values() if p.poll() is None]
         for p in procs:
             p.terminate()
         deadline = time.monotonic() + STOP_GRACE_SECONDS
@@ -316,6 +329,8 @@ class Entry:
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
+        for p in cli:
+            p.wait()
 
 
 def exit_code(code: int) -> int:

@@ -23,6 +23,8 @@ from app.security import RateLimitResult, SlidingWindowRateLimiter, verify_api_k
 from app.source import Source
 from app.whitelist import DeviceSpec, WhitelistError, WhitelistRegistry
 
+GATE_OPENS_PER_MINUTE = 3
+
 
 @dataclass
 class AppContext:
@@ -35,6 +37,7 @@ class AppContext:
     rate_limiter: SlidingWindowRateLimiter
     login_limiter: SlidingWindowRateLimiter  # 一般來源：每來源＋全域兩層
     owner_login_limiter: SlidingWindowRateLimiter  # 站主已登記來源：每來源獨立額度
+    gate_open_limiter: SlidingWindowRateLimiter  # 打開鐵門遠端總開關；每次都會送一則通知
 
 
 def load_registry(settings: Settings) -> WhitelistRegistry:
@@ -81,6 +84,23 @@ def open_database(settings: Settings) -> Database:
     return db
 
 
+def close_gate_remote_without_gate(db: Database, registry: WhitelistRegistry) -> None:
+    """設備表沒有鐵門：總開關存回「關」，之後加回鐵門時不會一啟動就是開的。"""
+    if registry.gate is not None or not db.is_gate_remote_enabled():
+        return
+    db.set_gate_remote_enabled(False)
+    db.write_audit(
+        actor="system",
+        role="system",
+        channel="system",
+        device_id="gate_garage",
+        action="set_gate_remote",
+        params={"enabled": False},
+        ok=True,
+        code="GATE_NOT_CONFIGURED",
+    )
+
+
 def assemble_context(
     settings: Settings,
     *,
@@ -90,6 +110,7 @@ def assemble_context(
     notifier: TelegramNotifier,
     clock: Callable[[], float] = time.time,
 ) -> AppContext:
+    close_gate_remote_without_gate(db, registry)
     return AppContext(
         settings=settings,
         db=db,
@@ -112,6 +133,9 @@ def assemble_context(
             per_actor=settings.login_rate_limit_owner,
             # 上限剛好是每個登記來源各自用滿：手機用滿不會擋到 iPad
             global_limit=settings.login_rate_limit_owner * max(1, settings.owner_source_count),
+        ),
+        gate_open_limiter=SlidingWindowRateLimiter(
+            window_seconds=60, per_actor=GATE_OPENS_PER_MINUTE, global_limit=GATE_OPENS_PER_MINUTE
         ),
     )
 
@@ -235,11 +259,13 @@ def require_web_session(request: Request, ctx: AppContext | None = None) -> dict
     app_ctx = ctx or get_ctx(request)
     source = enforce_web_source(request, app_ctx, action="web_session")
     token = request.cookies.get(app_ctx.settings.cookie_name, "")
-    session = app_ctx.db.get_active_session(token)
+    session = app_ctx.db.get_active_session(token, device_code=source.key)
     if session is None:
         raise_api_error(401, "UNAUTHORIZED", "請先登入，或此裝置已被撤銷")
     if session["role"] == "owner":
         enforce_owner_source(app_ctx, source, actor=session["username"], action="web_session")
+    if not session["same_device"]:
+        raise_api_error(401, "UNAUTHORIZED", "請先登入，或此裝置已被撤銷")
     return session
 
 

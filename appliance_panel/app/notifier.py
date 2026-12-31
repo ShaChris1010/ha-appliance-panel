@@ -127,7 +127,7 @@ class TelegramNotifier:
         url = f"https://api.telegram.org/bot{self.bot_token}/{method}"
         return (self._http_post or httpx.post)(url, json=payload, timeout=5.0)
 
-    def _deliver(self, safe_text: str) -> NotifyResult:
+    def _deliver(self, safe_text: str, max_attempts: int | None = None) -> NotifyResult:
         if self.mode != "live":
             # 模擬模式沒有真的送出，不得記成已送達
             return NotifyResult(delivered=False, attempts=0, error_code="MOCK_NOT_SENT", text=safe_text)
@@ -138,7 +138,8 @@ class TelegramNotifier:
 
         payload = {"chat_id": self.chat_id, "text": safe_text, "disable_web_page_preview": True}
         last_error = "TELEGRAM_SEND_FAILED"
-        for attempt in range(1, self.max_retries + 1):
+        max_attempts = max_attempts or self.max_retries
+        for attempt in range(1, max_attempts + 1):
             try:
                 resp = self._post("sendMessage", payload)
                 if 200 <= resp.status_code < 300:
@@ -146,10 +147,10 @@ class TelegramNotifier:
                 last_error = f"TELEGRAM_HTTP_{resp.status_code}"
             except Exception:  # 例外文字可能含權杖網址，不記錄
                 last_error = "TELEGRAM_NETWORK_ERROR"
-            if attempt < self.max_retries and self.retry_backoff > 0:
+            if attempt < max_attempts and self.retry_backoff > 0:
                 time.sleep(self.retry_backoff * attempt)
         return NotifyResult(
-            delivered=False, attempts=self.max_retries, error_code=last_error, text=safe_text
+            delivered=False, attempts=max_attempts, error_code=last_error, text=safe_text
         )
 
     def check_setup(self) -> str:
@@ -184,6 +185,23 @@ class TelegramNotifier:
     def send_plain(self, event_type: str, text: str) -> NotifyResult:
         """同步送出並記錄結果。"""
         res = self._deliver(strip_links(text).strip())
+        self._log_result(None, event_type, res)
+        return res
+
+    def send_confirmed(self, event_type: str, text: str, *, limit_seconds: float) -> NotifyResult:
+        """只送一次，最多等 limit_seconds；期限內沒確認送達就算沒送達，之後才送到也不會改變結果。
+
+        httpx 的 timeout 是分階段計時，加起來可能更久，所以在另一個執行緒送、由這裡計總時間。
+        """
+        safe_text = strip_links(text).strip()
+        box: queue.Queue[NotifyResult] = queue.Queue()
+        threading.Thread(
+            target=lambda: box.put(self._deliver(safe_text, 1)), name="telegram-confirmed", daemon=True
+        ).start()
+        try:
+            res = box.get(timeout=limit_seconds)
+        except queue.Empty:
+            res = NotifyResult(delivered=False, attempts=1, error_code="TELEGRAM_TIMEOUT", text=safe_text)
         self._log_result(None, event_type, res)
         return res
 
@@ -323,6 +341,17 @@ class TelegramNotifier:
             f"來源不明，可能是稍早送出的指令晚到，或有人用其他方式操作。請用攝影機確認。{tail}",
             log_first=log_first,
             on_result=on_result,
+        )
+
+    def confirm_gate_remote_opening(
+        self, *, actor: str, role: str, device_label: str, limit_seconds: float
+    ) -> NotifyResult:
+        return self.send_confirmed(
+            "gate_remote_opening",
+            f"【居家鐵門提醒】鐵門遠端總開關即將開啟。操作者：{_safe_field(actor)}（身分：{ROLE_ZH.get(role, '未知')}），"
+            f"裝置「{_safe_field(device_label)}」，時間：{taipei_now_str()}。"
+            "若非本人操作請立即於管理頁關閉總開關並撤銷裝置。",
+            limit_seconds=limit_seconds,
         )
 
     def notify_new_device_login(self, *, username: str, role: str, device_label: str) -> None:

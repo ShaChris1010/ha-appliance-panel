@@ -9,6 +9,7 @@ from app.deps import (
     enforce_web_source,
     get_client_ip,
     get_ctx,
+    get_source,
     raise_api_error,
     require_web_session,
 )
@@ -49,7 +50,7 @@ def demo_info(request: Request) -> dict:
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response) -> dict:
     ctx = get_ctx(request)
-    # 1. Source binding FIRST: block Mac / private-link IPs from web login
+    # 1. Source binding FIRST: block host-machine / private-link IPs from web login
     source = enforce_web_source(request, ctx, action="login")
 
     username = payload.username.strip().lower()
@@ -146,6 +147,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict:
         device_label=payload.device_label,
         ttl_days=ctx.settings.session_ttl_days,
         source_ip=source.key,
+        device_code=source.key,
         replace_same_source=user["role"] == "owner",
     )
     response.set_cookie(
@@ -190,7 +192,9 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict:
 def logout(request: Request, response: Response) -> dict:
     ctx = get_ctx(request)
     token = request.cookies.get(ctx.settings.cookie_name, "")
-    session = ctx.db.get_active_session(token) if token else None
+    session = ctx.db.get_active_session(token, device_code=get_source(request).key) if token else None
+    if session and not session["same_device"]:
+        raise_api_error(401, "UNAUTHORIZED", "請先登入，或此裝置已被撤銷")
     if token:
         ctx.db.revoke_session_by_token(token)
     response.delete_cookie(key=ctx.settings.cookie_name, path="/")

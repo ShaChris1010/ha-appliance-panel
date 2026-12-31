@@ -343,7 +343,7 @@
             </div>
             <div class="room-ico" aria-hidden="true"><svg><use href="#i-shield"/></svg></div>
           </div>
-          <p class="panel-desc">預設停用。停用時任何裝置都不能從遠端送出鐵門指令</p>
+          <p class="panel-desc">預設停用。停用時任何裝置都不能從遠端送出鐵門指令。啟用前會先發 Telegram 通知，確認送達才會打開</p>
           <div class="hairline" aria-hidden="true"></div>
 
           <div class="master-console">
@@ -360,6 +360,7 @@
               <span id="btn-toggle-gate-master-text">讀取中</span>
             </button>
           </div>
+          <p id="admin-gate-note" class="master-note hidden" role="alert"></p>
         </section>
 
         <!-- Gateway & System Spec Plate -->

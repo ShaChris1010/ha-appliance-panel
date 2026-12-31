@@ -145,7 +145,7 @@ class Settings:
     ha_token: str = field(default="", repr=False)
 
     # Identity & Source binding
-    # 正式部署時 NOVA_ALLOWED_CIDRS 必須【只放】Mac ↔ VM 私有內線 IP
+    # 正式部署時 NOVA_ALLOWED_CIDRS 必須【只放】這台主機（跑虛擬機的那台電腦）↔ VM 私有內線 IP
     # 本機預覽（DEMO_MODE=1）時預設自動加上 127.0.0.1/32,::1/128 方便測試
     nova_enabled: bool = False
     nova_api_key: str = field(default="", repr=False)
@@ -336,7 +336,7 @@ def _is_unset_or_example(nets: Sequence[IPNetwork]) -> bool:
 
 
 def tailscale_problems(s: Settings) -> list[str]:
-    """開啟 Tailscale 前必須齊全的項目。範例位址等於沒填：封鎖 Mac 會形同虛設。"""
+    """開啟 Tailscale 前必須齊全的項目。範例位址等於沒填：封鎖這台主機會形同虛設。"""
     bad = [f"{name}：未設定" for name in ("node_name", "owner_tailscale_login") if not getattr(s, name)]
     if not s.owner_devices:
         bad.append("owner_devices：至少要一台裝置")

@@ -38,6 +38,9 @@ _GATE_COMMAND_COLUMNS = {
     "cooldown_anchor": "REAL",  # 發現時鐘往回調的時刻；冷卻改從這裡起算
 }
 
+# 每次關閉鐵門遠端總開關就加一：打開前先記下，寫入時不同就代表等待期間有人按了關閉
+_GATE_CLOSE_COUNT_KEY = "gate_remote_close_count"
+
 _COOLDOWN_SERVED = 0.0  # cooldown_anchor 的特別值：時鐘往回調那次的冷卻已經擋滿
 
 TZ_TAIPEI = timezone(timedelta(hours=8))
@@ -111,7 +114,8 @@ class Database:
                 last_seen_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 revoked_at TEXT,
-                source_ip TEXT NOT NULL DEFAULT ''
+                source_ip TEXT NOT NULL DEFAULT '',
+                device_code TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
 
@@ -178,6 +182,13 @@ class Database:
             cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
             if "source_ip" not in cols:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN source_ip TEXT NOT NULL DEFAULT ''")
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(sessions)")}
+        if "device_code" not in cols:
+            self._conn.execute("ALTER TABLE sessions ADD COLUMN device_code TEXT NOT NULL DEFAULT ''")
+        # 沒記下裝置的是升級前的登入，一律失效
+        self._conn.execute(
+            "UPDATE sessions SET revoked_at = ? WHERE device_code = '' AND revoked_at IS NULL", (utc_now_iso(),)
+        )
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(gate_commands)")}
         for name, definition in _GATE_COMMAND_COLUMNS.items():
             if name not in cols:
@@ -341,6 +352,7 @@ class Database:
         device_label: str,
         ttl_days: int,
         source_ip: str = "",
+        device_code: str = "",
         replace_same_source: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         raw_token = generate_session_token()
@@ -358,10 +370,10 @@ class Database:
                 )
             cur = self._conn.execute(
                 """
-                INSERT INTO sessions(token_hash, user_id, username, role, device_label, created_at, last_seen_at, expires_at, revoked_at, source_ip)
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                INSERT INTO sessions(token_hash, user_id, username, role, device_label, created_at, last_seen_at, expires_at, revoked_at, source_ip, device_code)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
                 """,
-                (token_hash, user_id, username, role, safe_label, now, now, expires, source_ip),
+                (token_hash, user_id, username, role, safe_label, now, now, expires, source_ip, device_code),
             )
             sid = cur.lastrowid
         return raw_token, {
@@ -376,7 +388,11 @@ class Database:
             "revoked_at": None,
         }
 
-    def get_active_session(self, raw_token: str) -> dict[str, Any] | None:
+    def get_active_session(self, raw_token: str, *, device_code: str) -> dict[str, Any] | None:
+        """站主的登入綁裝置：這次的 device_code 和登入時記下的不同，same_device 就是 False，
+
+        呼叫端必須當作沒有登入；這種請求也不更新最近活動時間。
+        """
         if not raw_token:
             return None
         token_hash = hash_session_token(raw_token)
@@ -385,7 +401,7 @@ class Database:
             row = self._conn.execute(
                 """
                 SELECT s.id, s.user_id, s.username, s.role, s.device_label,
-                       s.created_at, s.last_seen_at, s.expires_at, s.revoked_at,
+                       s.created_at, s.last_seen_at, s.expires_at, s.revoked_at, s.device_code,
                        u.display_name, u.active AS user_active
                 FROM sessions s
                 JOIN users u ON u.id = s.user_id
@@ -401,7 +417,9 @@ class Database:
                 return None
             if row["expires_at"] <= now:
                 return None
-            self._conn.execute("UPDATE sessions SET last_seen_at = ? WHERE id = ?", (now, row["id"]))
+            same_device = row["role"] != "owner" or bool(device_code) and row["device_code"] == device_code
+            if same_device:
+                self._conn.execute("UPDATE sessions SET last_seen_at = ? WHERE id = ?", (now, row["id"]))
             return {
                 "id": row["id"],
                 "user_id": row["user_id"],
@@ -410,8 +428,9 @@ class Database:
                 "role": row["role"],
                 "device_label": row["device_label"],
                 "created_at": row["created_at"],
-                "last_seen_at": now,
+                "last_seen_at": now if same_device else row["last_seen_at"],
                 "expires_at": row["expires_at"],
+                "same_device": same_device,
             }
 
     def revoke_session_by_token(self, raw_token: str) -> bool:
@@ -561,7 +580,33 @@ class Database:
                 """,
                 (val, now),
             )
+            if not enabled:
+                self._conn.execute(
+                    "INSERT INTO settings(key, value, updated_at) VALUES(?, '1', ?) ON CONFLICT(key) "
+                    "DO UPDATE SET value = CAST(value AS INTEGER) + 1, updated_at = excluded.updated_at",
+                    (_GATE_CLOSE_COUNT_KEY, now),
+                )
         return enabled
+
+    def gate_remote_close_count(self) -> int:
+        return int(self.get_setting(_GATE_CLOSE_COUNT_KEY) or 0)
+
+    def open_gate_remote(self, *, session_id: int, close_count: int) -> str:
+        """通知送達之後才呼叫。同一個交易內重查登入，並確認等待期間沒有人按過關閉；回 OK 才是真的打開。"""
+        with self._tx():
+            self._conn.execute("BEGIN IMMEDIATE")
+            if not self._session_is_valid_locked(session_id):
+                return "UNAUTHORIZED"
+            row = self._conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (_GATE_CLOSE_COUNT_KEY,)
+            ).fetchone()
+            if int(row["value"] if row else 0) != close_count:
+                return "GATE_REMOTE_CANCELLED"
+            self._conn.execute(
+                "UPDATE settings SET value = '1', updated_at = ? WHERE key = 'gate_remote_enabled'",
+                (utc_now_iso(),),
+            )
+        return "OK"
 
     def get_setting(self, key: str) -> str | None:
         with self._lock:
